@@ -1,0 +1,148 @@
+<!doctype html>
+
+<html lang="ar">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>مشغّل فيديو يوتيوب متعدد - مصغرات</title>
+  <style>
+    :root{--gap:6px}
+    body{font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial;direction:rtl;padding:18px;background:#0f172a;color:#e6eef8}
+    .card{background:linear-gradient(180deg,#111827 0%, #0b1220 100%);border:1px solid rgba(255,255,255,0.03);padding:12px;border-radius:10px;box-shadow:0 6px 18px rgba(2,6,23,0.6)}
+    header{display:flex;gap:12px;align-items:center;justify-content:space-between}
+    h1{font-size:18px;margin:0}
+    .controls{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+    input[type=text]{flex:1;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:#071029;color:inherit}
+    input[type=number]{width:110px;padding:8px;border-radius:8px;border:1px solid rgba(255,255,255,0.06);background:#071029;color:inherit}
+    button{padding:8px 12px;border-radius:8px;border:0;background:#1f6feb;color:white;cursor:pointer}
+    button.warn{background:#ef4444}
+    .info{margin-top:10px;font-size:13px;color:#9fb2d9}
+    #grid{margin-top:14px;display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:var(--gap)}
+    .tile{background:#071026;border-radius:8px;overflow:hidden;display:flex;flex-direction:column;align-items:stretch}
+    .tile iframe{width:100%;height:120px;border:0;display:block}
+    .tile .meta{padding:6px;font-size:12px;color:#cfe4ff;display:flex;justify-content:space-between;gap:8px}
+    .small{height:90px}
+    footer{margin-top:14px;font-size:13px;color:#86a3d2}
+    .big-player{position:fixed;right:20px;bottom:20px;width:420px;height:236px;border-radius:10px;box-shadow:0 10px 30px rgba(2,6,23,0.7);overflow:hidden;background:#000}
+    .big-player iframe{width:100%;height:100%;border:0}
+  </style>
+</head>
+<body>
+  <div class="card">
+    <header>
+      <h1>مشغّل يوتيوب — شاشات مصغّرة متعددة</h1>
+      <div style="font-size:13px;color:#9fb2d9">انسخ أي رابط يوتيوب — اضغط توليد</div>
+    </header><div class="controls">
+  <input id="urlInput" type="text" placeholder="ألصق رابط يوتيوب أو id الفيديو مثل: https://youtu.be/Cigv9R2yN9A" />
+  <input id="countInput" type="number" min="1" max="200" value="12" />
+  <button id="generateBtn">توليد</button>
+  <button id="clearBtn" class="warn">مسح</button>
+  <button id="openBig" title="تشغيل نافذة كبيرة واحدة">عرض كبير</button>
+</div>
+
+<div class="info">
+  ملاحظة: لتشغيل تلقائي في معظم المتصفحات الفيديو يجب أن يكون صامت (muted). تشغيل عدد كبير من الفيديوهات قد يستهلك ذاكرة المعالج والمتصفح.
+</div>
+
+<div id="grid" aria-live="polite"></div>
+
+  </div>  <div id="bigContainer"></div>  <script>
+    // دالة شاملة لاستخراج id الفيديو من أي صيغة رابط يوتيوب
+    function extractYouTubeID(input){
+      if(!input) return null;
+      // لو أعطى المستخدم فقط id
+      if(/^[A-Za-z0-9_-]{11}$/.test(input)) return input;
+      try{
+        // تنظيف الرابط من قوائم التشغيل أو الوقت
+        input = input.replace(/[?&](list|t)=[^&#]*/g, '');
+        const u = new URL(input);
+        if(u.hostname.includes('youtu.be')){
+          return u.pathname.slice(1).split(/\?/)[0];
+        }
+        if(u.searchParams && u.searchParams.get('v')) return u.searchParams.get('v');
+        const parts = u.pathname.split('/').filter(Boolean);
+        const idx = parts.indexOf('embed');
+        if(idx !== -1 && parts[idx+1]) return parts[idx+1];
+        const last = parts[parts.length-1];
+        if(last && /^[A-Za-z0-9_-]{11}$/.test(last)) return last;
+      }catch(e){ }
+      return null;
+    }
+
+    const urlInput = document.getElementById('urlInput');
+    const countInput = document.getElementById('countInput');
+    const grid = document.getElementById('grid');
+    const generateBtn = document.getElementById('generateBtn');
+    const clearBtn = document.getElementById('clearBtn');
+    const openBig = document.getElementById('openBig');
+    const bigContainer = document.getElementById('bigContainer');
+
+    generateBtn.addEventListener('click', ()=>{
+      const raw = urlInput.value.trim();
+      const id = extractYouTubeID(raw);
+      if(!id){
+        alert('لم أتمكن من استخراج id الفيديو. تأكد من لصق رابط يوتيوب صحيح أو id الفيديو المكون من 11 حرف.');
+        return;
+      }
+      const count = Math.max(1, Math.min(200, parseInt(countInput.value)||12));
+      createTiles(id, count);
+    });
+
+    clearBtn.addEventListener('click', ()=>{grid.innerHTML='';bigContainer.innerHTML=''});
+
+    openBig.addEventListener('click', ()=>{
+      const raw = urlInput.value.trim();
+      const id = extractYouTubeID(raw);
+      if(!id){ alert('ضع رابط الفيديو أو id'); return; }
+      showBigPlayer(id);
+    });
+
+    function createTiles(videoId, count){
+      grid.innerHTML = '';
+      const batch = 24;
+      let created = 0;
+      function makeBatch(){
+        const limit = Math.min(created+batch, count);
+        for(let i=created;i<limit;i++){
+          const tile = document.createElement('div');
+          tile.className = 'tile';
+          const iframe = document.createElement('iframe');
+          iframe.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&mute=1&controls=1&rel=0&modestbranding=1`;
+          iframe.loading = 'lazy';
+          tile.appendChild(iframe);
+          const meta = document.createElement('div');
+          meta.className='meta';
+          meta.innerHTML = `<span>شاشة ${i+1}</span><button data-idx='${i}' style='background:transparent;border:0;color:#8fb6ff;cursor:pointer'>نسخ الرابط</button>`;
+          tile.appendChild(meta);
+          grid.appendChild(tile);
+          meta.querySelector('button').addEventListener('click', ()=>{
+            const link = `https://youtu.be/${videoId}`;
+            navigator.clipboard?.writeText(link).then(()=>{
+              alert('رابط الفيديو نُسخ إلى الحافظة');
+            }).catch(()=>{ prompt('انسخ الرابط يدوياً:', link); });
+          });
+        }
+        created = limit;
+        if(created < count){
+          setTimeout(makeBatch, 120);
+        }
+      }
+      makeBatch();
+    }
+
+    function showBigPlayer(videoId){
+      bigContainer.innerHTML = '';
+      const box = document.createElement('div');
+      box.className='big-player';
+      box.innerHTML = `<iframe src="https://www.youtube.com/embed/${videoId}?autoplay=1&mute=0&controls=1&rel=0" allow="autoplay; encrypted-media" allowfullscreen></iframe>`;
+      const close = document.createElement('button');
+      close.textContent='✕';
+      close.style.position='absolute';close.style.right='8px';close.style.top='6px';close.style.background='rgba(0,0,0,0.45)';close.style.color='#fff';close.style.border='0';close.style.borderRadius='6px';close.style.padding='4px 8px';close.style.cursor='pointer';
+      box.appendChild(close);
+      close.addEventListener('click', ()=>bigContainer.innerHTML='');
+      bigContainer.appendChild(box);
+    }
+
+    urlInput.value = 'https://youtu.be/Cigv9R2yN9A';
+  </script></body>
+  </html>
